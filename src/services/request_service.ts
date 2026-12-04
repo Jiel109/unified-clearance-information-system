@@ -6,7 +6,6 @@ import type {
 } from "../types";
 
 export const requestService = {
-  // Fetch document requests along with their nested clearance checklists.
   async getRequests(): Promise<DocumentRequest[]> {
     const { data, error } = await supabase.rpc("get_document_requests");
 
@@ -14,7 +13,10 @@ export const requestService = {
       throw new Error(`Failed to load requests: ${error.message}`);
     }
 
-    return (data as DocumentRequest[]) || [];
+    return (data ?? []).map(({ clearance, ...request }: any) => ({
+      ...request,
+      clearanceItems: clearance ?? [],
+    }));
   },
 
   // Submit a new document request, creating checklists across the 5 offices.

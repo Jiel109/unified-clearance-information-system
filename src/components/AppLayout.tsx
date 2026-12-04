@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
-import type { UserSession, DocumentRequest, DepartmentName } from "../types";
+import type { UserSession, DocumentRequest } from "../types";
 import { authService } from "../services/auth_service";
 import { requestService } from "../services/request_service";
 import { scheduleService } from "../services/schedule_service";
+import { clearanceService } from "../services/clearance_service";
 import { NavBar } from "./NavBar";
 import { ProfileModal } from "./ProfileModal";
 import { StudentDashboard } from "../pages/StudentDashboard";
@@ -10,6 +11,7 @@ import { DepartmentClearancePage } from "../pages/DepartmentClearancePage";
 import { RegistrarDashboard } from "../pages/RegistrarDashboard";
 import { SchedulingPage } from "../pages/SchedulingPage";
 import { AccountManagementPage } from "../pages/AccountManagementPage";
+import { notificationService } from "../services/notification_service";
 
 interface Props {
   session: UserSession;
@@ -70,44 +72,57 @@ export const AppLayout: React.FC<Props> = ({ session, onSignOut }) => {
         )}
 
         {/* Student View (Students + Admin) */}
-        {(session.role === "Student" || isAdmin) && activeTab === "student-requests" && (
-          <StudentDashboard
-            requests={requests}
-            onCreateRequest={async (doc) => {
-              await requestService.createRequest(doc);
-              await loadRequests();
-            }}
-            onCancelRequest={async (id) => {
-              await requestService.cancelRequest(id);
-              await loadRequests();
-            }}
-            onUpdateRequest={async (id, doc) => {
-              await requestService.updateRequestDocType(id, doc);
-              await loadRequests();
-            }}
-            onDeleteRequest={async (id) => {
-              await requestService.deleteRequest(id);
-              await loadRequests();
-            }}
-          />
-        )}
+        {(session.role === "Student" || isAdmin) &&
+          activeTab === "student-requests" && (
+            <StudentDashboard
+              requests={requests}
+              onCreateRequest={async (doc) => {
+                await requestService.createRequest(doc);
+                await loadRequests();
+              }}
+              onCancelRequest={async (id) => {
+                await requestService.cancelRequest(id);
+                await loadRequests();
+              }}
+              onUpdateRequest={async (id, doc) => {
+                await requestService.updateRequestDocType(id, doc);
+                await loadRequests();
+              }}
+              onDeleteRequest={async (id) => {
+                await requestService.deleteRequest(id);
+                await loadRequests();
+              }}
+            />
+          )}
 
         {/* Registrar View (Registrar + Admin) */}
-        {(session.role === "Registrar" || isAdmin) && activeTab === "registrar-audit" && (
-          <RegistrarDashboard requests={requests} />
-        )}
+        {(session.role === "Registrar" || isAdmin) &&
+          activeTab === "registrar-audit" && (
+            <RegistrarDashboard requests={requests} />
+          )}
 
         {/* Department Officers View (Departments + Admin) */}
-        {session.role !== "Student" && session.role !== "Registrar" && activeTab === "department-clearance" && (
-          <DepartmentClearancePage
-            session={departmentSession}
-            requests={requests}
-            onUpdateStatus={async (id, dept, status, remarks) => {
-              await requestService.updateDepartmentStatus(id, dept as DepartmentName, status, remarks);
-              await loadRequests();
-            }}
-          />
-        )}
+        {session.role !== "Student" &&
+          session.role !== "Registrar" &&
+          activeTab === "department-clearance" && (
+            <DepartmentClearancePage
+              session={departmentSession}
+              requests={requests}
+              onUpdateStatus={async (id, dept, status, remarks) => {
+                try {
+                  await clearanceService.updateClearanceStatus(
+                    id,
+                    dept,
+                    status,
+                    remarks,
+                  );
+                  await loadRequests();
+                } catch (err: any) {
+                  alert(err.message);
+                }
+              }}
+            />
+          )}
 
         {/* Scheduling Subsystem (Accessible across all authenticated roles) */}
         {activeTab === "scheduling" && (
@@ -121,6 +136,13 @@ export const AppLayout: React.FC<Props> = ({ session, onSignOut }) => {
             onCloseCollection={async (id) => {
               await scheduleService.closeCollection(id);
               await loadRequests();
+            }}
+            onMarkUnavailable={async (id, note) => {
+              try {
+                return await notificationService.sendRescheduleNotice(id, note);
+              } finally {
+                await loadRequests();
+              }
             }}
           />
         )}

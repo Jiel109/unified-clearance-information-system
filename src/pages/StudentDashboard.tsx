@@ -220,7 +220,7 @@ export const StudentDashboard: React.FC<Props> = ({
                   <th className="py-3 px-4">Document Type</th>
                   <th className="py-3 px-4">Date Submitted</th>
                   <th className="py-3 px-4">Overall Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">

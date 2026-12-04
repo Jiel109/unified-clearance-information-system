@@ -412,7 +412,7 @@ export const AccountManagementPage: React.FC = () => {
                     <th className="py-3 px-4">Name</th>
                     <th className="py-3 px-4">Role</th>
                     <th className="py-3 px-4">Details</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
+                    <th className="py-3 px-12">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">

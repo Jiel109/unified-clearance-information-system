@@ -1,14 +1,39 @@
 import React, { useState } from "react";
+import DatePicker from "react-datepicker";
+import "react-datepicker/dist/react-datepicker.css";
 import type { DocumentRequest, UserSession } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 import { ConfirmationModal } from "../components/ConfirmationModal";
-import { Loader2 } from "lucide-react";
+import { Loader2, Mail } from "lucide-react";
+
+// Date helpers. Dates are stored and sent to the database as YYYY-MM-DD
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// Change date format to MM/DD/YYYY, e.g. "12/05/2026" (falls back to the raw value if it isn't a date)
+const formatDisplayDate = (iso?: string | null): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
+  return m ? `${m[2]}/${m[3]}/${m[1]}` : (iso ?? "");
+};
+
+const toISODate = (d: Date): string =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+const fromISODate = (iso: string): Date | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+};
+
+// Monday to Friday only
+const isWeekday = (d: Date): boolean => d.getDay() !== 0 && d.getDay() !== 6;
 
 interface Props {
   session: UserSession;
   requests: DocumentRequest[];
   onReschedule: (id: string, date: string, slot: string) => Promise<void>;
   onCloseCollection: (id: string) => Promise<void>;
+  /* Emails the student that the appointment is unavailable and clears it.
+   Resolves with the masked address the email was sent to. */
+  onMarkUnavailable: (id: string, note: string) => Promise<string>;
 }
 
 export const SchedulingPage: React.FC<Props> = ({
@@ -16,40 +41,72 @@ export const SchedulingPage: React.FC<Props> = ({
   requests,
   onReschedule,
   onCloseCollection,
+  onMarkUnavailable,
 }) => {
-  const isAuthorizedClerk = session.role === "Registrar" || session.role === "Admin";
-  
+  const isAuthorizedClerk =
+    session.role === "Registrar" || session.role === "Admin";
+
   const eligibleRequests = requests.filter(
-    (r) => r.status === "Ready for Pickup" || r.status === "Completed"
+    (r) => r.status === "Ready for Pickup" || r.status === "Completed",
   );
-  
-  const [selectedId, setSelectedId] = useState<string>(eligibleRequests[0]?.id || "");
-  const [newDate, setNewDate] = useState<string>("");
+
+  const [selectedId, setSelectedId] = useState<string>(
+    eligibleRequests[0]?.id || "",
+  );
+  const [newDate, setNewDate] = useState<string>(""); // YYYY-MM-DD
   const [newSlot, setNewSlot] = useState<string>("09:00 AM - 10:00 AM");
-  const [rescheduleMessage, setRescheduleMessage] = useState<string | null>(null);
-  
+  const [rescheduleMessage, setRescheduleMessage] = useState<string | null>(
+    null,
+  );
+
   // Operation loading state trackers
   const [isRescheduling, setIsRescheduling] = useState<boolean>(false);
   const [releasingId, setReleasingId] = useState<string | null>(null);
 
-  const selectedReq = eligibleRequests.find((r) => r.id === selectedId) ?? eligibleRequests[0] ?? null;
+  // Email notification state
+  const [notifyNote, setNotifyNote] = useState<string>("");
+  const [isNotifying, setIsNotifying] = useState<boolean>(false);
+  const [notifyStatus, setNotifyStatus] = useState<{
+    requestId: string;
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const selectedReq =
+    eligibleRequests.find((r) => r.id === selectedId) ??
+    eligibleRequests[0] ??
+    null;
+  const hasSchedule = Boolean(selectedReq?.pickupTimeSlot);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const notifyBlockedReason =
+    selectedReq && (!hasSchedule || !selectedReq.pickupDate)
+      ? "No appointment is scheduled for this request."
+      : selectedReq && selectedReq.status !== "Ready for Pickup"
+        ? "Only requests that are Ready for Pickup can be changed."
+        : null;
 
   const handleReschedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedId || !newDate) return;
+    if (!selectedReq || !newDate) return;
 
     try {
       setIsRescheduling(true);
-      await onReschedule(selectedId, newDate, newSlot);
-      
-      const readableDate = new Date(`${newDate}T00:00:00`).toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      });
+      await onReschedule(selectedReq.id, newDate, newSlot);
+
+      const readableDate = new Date(`${newDate}T00:00:00`).toLocaleDateString(
+        "en-US",
+        {
+          year: "numeric",
+          month: "long",
+          day: "numeric",
+        },
+      );
 
       setRescheduleMessage(
-        `Request Reference: ${selectedId}\nAssigned pick-up date: ${readableDate}\nTime slot: ${newSlot}`
+        `Request Reference: ${selectedReq.id}\nAssigned pick-up date: ${readableDate}\nTime slot: ${newSlot}`,
       );
       setNewDate("");
     } catch (err: any) {
@@ -59,9 +116,40 @@ export const SchedulingPage: React.FC<Props> = ({
     }
   };
 
+  const handleNotify = async () => {
+    if (!selectedReq || !selectedReq.pickupDate || !selectedReq.pickupTimeSlot) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Email ${selectedReq.studentName} that their ${formatDisplayDate(selectedReq.pickupDate)} appointment is unavailable?\n\nThe appointment will be removed so the student can choose a new date.`,
+    );
+    if (!confirmed) return;
+
+    try {
+      setIsNotifying(true);
+      setNotifyStatus(null);
+      const sentTo = await onMarkUnavailable(selectedReq.id, notifyNote.trim());
+      setNotifyNote("");
+      setNotifyStatus({
+        requestId: selectedReq.id,
+        type: "success",
+        text: `Email sent${sentTo ? ` to ${sentTo}` : ""}. The appointment was cleared.`,
+      });
+    } catch (err: any) {
+      setNotifyStatus({
+        requestId: selectedReq.id,
+        type: "error",
+        text: err.message || "Failed to send the email.",
+      });
+    } finally {
+      setIsNotifying(false);
+    }
+  };
+
   const handleRelease = async (requestId: string) => {
     const confirmed = window.confirm(
-      `Confirm document release for ${requestId}? This marks the clearance request as Completed.`
+      `Confirm document release for ${requestId}? This marks the clearance request as Completed.`,
     );
     if (!confirmed) return;
 
@@ -77,17 +165,25 @@ export const SchedulingPage: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
+      {/* Match the calendar popup to the app's navy theme */}
+      <style>{`
+        .react-datepicker__day--selected { background-color: #002d62; color: #fff; }
+        .react-datepicker__day--selected:hover { background-color: #001f44; }
+        .react-datepicker__day--today { font-weight: 700; }
+      `}</style>
+
       <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
         <div>
           <h2 className="text-xl font-bold text-[#002d62]">
             Scheduling Subsystem
           </h2>
           <p className="text-sm text-slate-500">
-            Manage document release appointments, slot reservations, and final handover verification.
+            Manage document release appointments, slot reservations, and final
+            handover verification.
           </p>
         </div>
         <div className="bg-blue-50 border border-blue-200 text-[#002d62] px-3 py-1.5 rounded-lg text-xs font-bold">
-          Queue Size: {eligibleRequests.length} Ready/Completed
+          Queue: {eligibleRequests.length} Ready
         </div>
       </div>
 
@@ -121,7 +217,11 @@ export const SchedulingPage: React.FC<Props> = ({
                   {req.studentName}
                 </div>
                 <div className="text-xs text-slate-500">
-                  Date: {req.pickupDate || "Unscheduled"} &bull; Time: {req.pickupTimeSlot || "N/A"}
+                  Date:{" "}
+                  {req.pickupDate
+                    ? formatDisplayDate(req.pickupDate)
+                    : "Unscheduled"}{" "}
+                  &bull; Time: {req.pickupTimeSlot || "N/A"}
                 </div>
                 {isAuthorizedClerk && req.status === "Ready for Pickup" && (
                   <div className="pt-2">
@@ -136,7 +236,11 @@ export const SchedulingPage: React.FC<Props> = ({
                       {releasingId === req.id ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : null}
-                      <span>{releasingId === req.id ? "Releasing..." : "Mark Released"}</span>
+                      <span>
+                        {releasingId === req.id
+                          ? "Releasing..."
+                          : "Mark Released"}
+                      </span>
                     </button>
                   </div>
                 )}
@@ -160,9 +264,7 @@ export const SchedulingPage: React.FC<Props> = ({
                   <th className="py-3 px-4">Assigned Pick-up</th>
                   <th className="py-3 px-4">Time Window</th>
                   <th className="py-3 px-4">Status</th>
-                  {isAuthorizedClerk && (
-                    <th className="py-3 px-4 text-right">Handover Action</th>
-                  )}
+                  {isAuthorizedClerk && <th className="py-3 px-4">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -171,7 +273,9 @@ export const SchedulingPage: React.FC<Props> = ({
                     key={req.id}
                     onClick={() => setSelectedId(req.id)}
                     className={`cursor-pointer transition hover:bg-blue-50/50 ${
-                      selectedReq?.id === req.id ? "bg-blue-50/80 font-medium" : ""
+                      selectedReq?.id === req.id
+                        ? "bg-blue-50/80 font-medium"
+                        : ""
                     }`}
                   >
                     <td className="py-3 px-4 text-[#002d62] font-semibold">
@@ -184,16 +288,18 @@ export const SchedulingPage: React.FC<Props> = ({
                       {req.documentType}
                     </td>
                     <td className="py-3 px-4 text-xs font-semibold text-slate-700">
-                      {req.pickupDate || "Unscheduled"}
+                      {req.pickupDate
+                        ? formatDisplayDate(req.pickupDate)
+                        : "Unscheduled"}
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-500">
                       {req.pickupTimeSlot || "N/A"}
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-4 whitespace-nowrap">
                       <StatusBadge status={req.status} />
                     </td>
                     {isAuthorizedClerk && (
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td className="py-3 px-2 text-right whitespace-nowrap">
                         {req.status === "Ready for Pickup" ? (
                           <button
                             disabled={releasingId === req.id}
@@ -201,15 +307,21 @@ export const SchedulingPage: React.FC<Props> = ({
                               e.stopPropagation();
                               handleRelease(req.id);
                             }}
-                            className="inline-flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg shadow-sm transition"
+                            className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg shadow-sm transition"
                           >
                             {releasingId === req.id ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : null}
-                            <span>{releasingId === req.id ? "Releasing..." : "Mark Released"}</span>
+                            <span>
+                              {releasingId === req.id
+                                ? "Releasing..."
+                                : "Mark Released"}
+                            </span>
                           </button>
                         ) : (
-                          <span className="text-xs text-slate-400 italic">Dispatched</span>
+                          <span className="text-xs text-slate-400 italic">
+                            Dispatched
+                          </span>
                         )}
                       </td>
                     )}
@@ -233,78 +345,170 @@ export const SchedulingPage: React.FC<Props> = ({
         {/* Reschedule Control Card */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4 h-fit">
           <h3 className="font-bold text-slate-800 text-sm border-b pb-2">
-            Reschedule Pick-up Appointment
+            {hasSchedule
+              ? "Reschedule Pick-up Appointment"
+              : "Schedule Appointment"}
           </h3>
 
           {selectedReq ? (
-            <form onSubmit={handleReschedule} className="space-y-4 text-sm">
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-1">
-                <div>
-                  <span className="text-slate-500">Target Request:</span>{" "}
-                  <span className="font-bold text-[#002d62]">{selectedReq.id}</span>
+            <>
+              <form onSubmit={handleReschedule} className="space-y-4 text-sm">
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs space-y-1">
+                  <div>
+                    <span className="text-slate-500">Target Request:</span>{" "}
+                    <span className="font-bold text-[#002d62]">
+                      {selectedReq.id}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Student:</span>{" "}
+                    <span className="font-medium text-slate-700">
+                      {selectedReq.studentName}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Document:</span>{" "}
+                    <span className="font-medium text-slate-700">
+                      {selectedReq.documentType}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Current Slot:</span>{" "}
+                    <span className="font-medium text-slate-700">
+                      {selectedReq.pickupDate
+                        ? `${formatDisplayDate(selectedReq.pickupDate)} (${selectedReq.pickupTimeSlot})`
+                        : "N/A"}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-slate-500">Student:</span>{" "}
-                  <span className="font-medium text-slate-700">{selectedReq.studentName}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500">Document:</span>{" "}
-                  <span className="font-medium text-slate-700">{selectedReq.documentType}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500">Current Slot:</span>{" "}
-                  <span className="font-medium text-slate-700">
-                    {selectedReq.pickupDate ? `${selectedReq.pickupDate} (${selectedReq.pickupTimeSlot})` : "None assigned"}
-                  </span>
-                </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
-                  Pick-up Date
-                </label>
-                <input
-                  type="date"
-                  aria-label="Pick-up Date"
-                  value={newDate}
-                  min={new Date().toISOString().split("T")[0]}
-                  onChange={(e) => setNewDate(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm text-slate-800"
-                  required
-                />
-              </div>
+                <div>
+                  <label
+                    htmlFor="pickup-date"
+                    className="block text-xs font-bold text-slate-600 uppercase mb-1"
+                  >
+                    Pick-up Date
+                  </label>
+                  <DatePicker
+                    id="pickup-date"
+                    selected={fromISODate(newDate)}
+                    onChange={(d: Date | null) =>
+                      setNewDate(d ? toISODate(d) : "")
+                    }
+                    dateFormat="MM/dd/yyyy"
+                    placeholderText="MM/DD/YYYY"
+                    minDate={today}
+                    filterDate={isWeekday}
+                    autoComplete="off"
+                    required
+                    wrapperClassName="w-full"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm text-slate-800"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Saturdays and Sundays are not available.
+                  </p>
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
-                  Collection Time Window
-                </label>
-                <select
-                  aria-label="Available Slot"
-                  value={newSlot}
-                  onChange={(e) => setNewSlot(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm font-medium text-slate-800"
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    Collection Time Window
+                  </label>
+                  <select
+                    aria-label="Available Slot"
+                    value={newSlot}
+                    onChange={(e) => setNewSlot(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm font-medium text-slate-800"
+                  >
+                    <option value="09:00 AM - 10:00 AM">
+                      09:00 AM - 10:00 AM
+                    </option>
+                    <option value="10:00 AM - 11:00 AM">
+                      10:00 AM - 11:00 AM
+                    </option>
+                    <option value="01:00 PM - 02:00 PM">
+                      01:00 PM - 02:00 PM
+                    </option>
+                    <option value="03:00 PM - 04:00 PM">
+                      03:00 PM - 04:00 PM
+                    </option>
+                  </select>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isRescheduling}
+                  className="w-full py-2.5 bg-[#002d62] hover:bg-[#001f44] disabled:opacity-50 text-[#fec810] font-bold rounded-lg shadow text-sm transition flex items-center justify-center gap-2"
                 >
-                  <option value="09:00 AM - 10:00 AM">09:00 AM - 10:00 AM</option>
-                  <option value="10:00 AM - 11:00 AM">10:00 AM - 11:00 AM</option>
-                  <option value="01:00 PM - 02:00 PM">01:00 PM - 02:00 PM</option>
-                  <option value="03:00 PM - 04:00 PM">03:00 PM - 04:00 PM</option>
-                </select>
-              </div>
+                  {isRescheduling ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : null}
+                  <span>
+                    {isRescheduling
+                      ? "Updating Calendar..."
+                      : hasSchedule
+                        ? "Confirm Reschedule"
+                        : "Confirm Schedule"}
+                  </span>
+                </button>
+              </form>
 
-              <button
-                type="submit"
-                disabled={isRescheduling}
-                className="w-full py-2.5 bg-[#002d62] hover:bg-[#001f44] disabled:opacity-50 text-[#fec810] font-bold rounded-lg shadow text-sm transition flex items-center justify-center gap-2"
-              >
-                {isRescheduling ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : null}
-                <span>{isRescheduling ? "Updating Calendar..." : "Confirm Reschedule"}</span>
-              </button>
-            </form>
+              {/* Email notification (Registrar / Admin only) */}
+              {isAuthorizedClerk && (
+                <div className="pt-4 border-t border-slate-200 space-y-2 text-sm">
+                  <p className="text-xs text-slate-500">
+                    If the student&apos;s appointment is unavailable, email them
+                    and clear it so they can choose a new date themselves.
+                  </p>
+                  <input
+                    type="text"
+                    aria-label="Note to student"
+                    value={notifyNote}
+                    onChange={(e) => setNotifyNote(e.target.value)}
+                    maxLength={200}
+                    placeholder="Note to student (optional)"
+                    className="w-full border border-slate-300 rounded-lg p-2 text-xs focus:ring-2 focus:ring-[#002d62] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleNotify}
+                    disabled={isNotifying || notifyBlockedReason !== null}
+                    className="w-full py-2 border border-[#002d62] text-[#002d62] hover:bg-blue-50 disabled:opacity-50 disabled:cursor-not-allowed font-semibold rounded-lg text-xs transition flex items-center justify-center gap-2"
+                  >
+                    {isNotifying ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Mail className="w-4 h-4 shrink-0" />
+                    )}
+                    <span className="whitespace-nowrap">
+                      {isNotifying
+                        ? "Sending..."
+                        : "Mark Unavailable & Email Student"}
+                    </span>
+                  </button>
+                  {notifyBlockedReason && (
+                    <p className="text-[11px] text-slate-400">
+                      {notifyBlockedReason}
+                    </p>
+                  )}
+                  {notifyStatus?.requestId === selectedReq.id && (
+                    <p
+                      role="status"
+                      className={`text-xs font-medium ${
+                        notifyStatus.type === "success"
+                          ? "text-emerald-700"
+                          : "text-red-600"
+                      }`}
+                    >
+                      {notifyStatus.text}
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
           ) : (
             <p className="text-xs text-slate-400">
-              Select an eligible request from the table to schedule or adjust pick-up windows.
+              Select an eligible request from the table to schedule or adjust
+              pick-up windows.
             </p>
           )}
         </div>
