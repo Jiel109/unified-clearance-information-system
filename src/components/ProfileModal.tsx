@@ -35,12 +35,6 @@ export const ProfileModal: React.FC<Props> = ({
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg border border-slate-200 overflow-hidden">
         <div className="bg-[#002d62] text-white px-6 py-4 flex justify-between items-center border-b-2 border-[#fec810]">
           <h3 className="font-bold text-lg">Manage Student Profile</h3>
-          <button
-            onClick={onClose}
-            className="text-yellow-400 hover:text-white text-xl"
-          >
-            ✕
-          </button>
         </div>
 
         <form

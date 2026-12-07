@@ -107,7 +107,7 @@ Deno.serve(async (req) => {
               document_type: notice.documentType,
               pickup_date: formatDate(notice.pickupDate),
               time_slot: notice.pickupTimeSlot,
-              note: note ? `Note from the Registrar: ${note}` : "",
+              note: note ? `Reason: ${note}` : "",
             },
           }),
         },

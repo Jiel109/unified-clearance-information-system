@@ -31,6 +31,9 @@ export const StudentDashboard: React.FC<Props> = ({
   // Fallback to the first available request if selected one is deleted
   const selectedReq = requests.find((r) => r.id === selectedId) ?? requests[0] ?? null;
 
+  // Requests that are Ready for Pickup are locked: they can't be cancelled or deleted
+  const isLocked = (req: DocumentRequest) => req.status === "Ready for Pickup";
+
   const handleCreateSubmitted = async (docType: DocumentRequest["documentType"]) => {
     try {
       setProcessingId("new");
@@ -57,6 +60,12 @@ export const StudentDashboard: React.FC<Props> = ({
   };
 
   const handleCancel = async (id: string) => {
+    const target = requests.find((r) => r.id === id);
+    if (target && isLocked(target)) {
+      alert("This request is Ready for Pickup and can no longer be cancelled.");
+      return;
+    }
+
     const ok = window.confirm(`Cancel document request ${id}?`);
     if (!ok) return;
 
@@ -71,6 +80,12 @@ export const StudentDashboard: React.FC<Props> = ({
   };
 
   const handleDelete = async (id: string) => {
+    const target = requests.find((r) => r.id === id);
+    if (target && isLocked(target)) {
+      alert("This request is Ready for Pickup and can no longer be deleted.");
+      return;
+    }
+
     const ok = window.confirm(`Permanently delete request ${id}? This cannot be undone.`);
     if (!ok) return;
 
@@ -117,7 +132,7 @@ export const StudentDashboard: React.FC<Props> = ({
           </button>
         )}
 
-        {req.status !== "Cancelled" && req.status !== "Completed" && (
+        {req.status !== "Cancelled" && req.status !== "Completed" && !isLocked(req) && (
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -131,7 +146,7 @@ export const StudentDashboard: React.FC<Props> = ({
           </button>
         )}
 
-        {req.status !== "Completed" && (
+        {req.status !== "Completed" && !isLocked(req) && (
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -143,6 +158,15 @@ export const StudentDashboard: React.FC<Props> = ({
           >
             Delete
           </button>
+        )}
+
+        {isLocked(req) && (
+          <span
+            title="Requests that are Ready for Pickup can't be cancelled or deleted."
+            className="text-xs text-slate-400 italic"
+          >
+            {mobile ? "Ready for pickup: can't be cancelled or deleted" : "Locked"}
+          </span>
         )}
       </div>
     );

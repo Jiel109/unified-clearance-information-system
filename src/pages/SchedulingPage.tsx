@@ -4,7 +4,9 @@ import "react-datepicker/dist/react-datepicker.css";
 import type { DocumentRequest, UserSession } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 import { ConfirmationModal } from "../components/ConfirmationModal";
-import { Loader2, Mail } from "lucide-react";
+import { ConfirmActionModal } from "../components/ConfirmActionModal";
+import { PickupDetailsModal } from "../components/PickupDetailsModal";
+import { FileText, Loader2, Mail } from "lucide-react";
 
 // Date helpers. Dates are stored and sent to the database as YYYY-MM-DD
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -62,10 +64,24 @@ export const SchedulingPage: React.FC<Props> = ({
   // Operation loading state trackers
   const [isRescheduling, setIsRescheduling] = useState<boolean>(false);
   const [releasingId, setReleasingId] = useState<string | null>(null);
+  const [releaseTarget, setReleaseTarget] = useState<{
+    id: string;
+    studentName: string;
+  } | null>(null);
+  // The request whose payment slip / pick-up details modal is open
+  const [detailsId, setDetailsId] = useState<string | null>(null);
 
   // Email notification state
   const [notifyNote, setNotifyNote] = useState<string>("");
   const [isNotifying, setIsNotifying] = useState<boolean>(false);
+  /* The appointment the confirmation dialog is about (null = dialog closed).
+   Captured when the dialog opens so its text stays put while the list refreshes. */
+  const [notifyTarget, setNotifyTarget] = useState<{
+    id: string;
+    studentName: string;
+    pickupDate: string;
+    pickupTimeSlot: string;
+  } | null>(null);
   const [notifyStatus, setNotifyStatus] = useState<{
     requestId: string;
     type: "success" | "error";
@@ -77,6 +93,7 @@ export const SchedulingPage: React.FC<Props> = ({
     eligibleRequests[0] ??
     null;
   const hasSchedule = Boolean(selectedReq?.pickupTimeSlot);
+  const detailsReq = eligibleRequests.find((r) => r.id === detailsId) ?? null;
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -116,42 +133,58 @@ export const SchedulingPage: React.FC<Props> = ({
     }
   };
 
-  const handleNotify = async () => {
-    if (!selectedReq || !selectedReq.pickupDate || !selectedReq.pickupTimeSlot) {
+  // Opens the confirmation dialog. Nothing is sent until the registrar confirms.
+  const handleNotify = () => {
+    if (
+      !selectedReq ||
+      !selectedReq.pickupDate ||
+      !selectedReq.pickupTimeSlot
+    ) {
       return;
     }
+    setNotifyTarget({
+      id: selectedReq.id,
+      studentName: selectedReq.studentName,
+      pickupDate: selectedReq.pickupDate,
+      pickupTimeSlot: selectedReq.pickupTimeSlot,
+    });
+  };
 
-    const confirmed = window.confirm(
-      `Email ${selectedReq.studentName} that their ${formatDisplayDate(selectedReq.pickupDate)} appointment is unavailable?\n\nThe appointment will be removed so the student can choose a new date.`,
-    );
-    if (!confirmed) return;
+  const handleConfirmNotify = async () => {
+    if (!notifyTarget) return;
+    const target = notifyTarget;
 
     try {
       setIsNotifying(true);
       setNotifyStatus(null);
-      const sentTo = await onMarkUnavailable(selectedReq.id, notifyNote.trim());
+      const sentTo = await onMarkUnavailable(target.id, notifyNote.trim());
       setNotifyNote("");
       setNotifyStatus({
-        requestId: selectedReq.id,
+        requestId: target.id,
         type: "success",
         text: `Email sent${sentTo ? ` to ${sentTo}` : ""}. The appointment was cleared.`,
       });
     } catch (err: any) {
       setNotifyStatus({
-        requestId: selectedReq.id,
+        requestId: target.id,
         type: "error",
         text: err.message || "Failed to send the email.",
       });
     } finally {
       setIsNotifying(false);
+      setNotifyTarget(null);
     }
   };
 
-  const handleRelease = async (requestId: string) => {
-    const confirmed = window.confirm(
-      `Confirm document release for ${requestId}? This marks the clearance request as Completed.`,
-    );
-    if (!confirmed) return;
+  // Opens the confirmation dialog. The release happens only after confirming.
+  const handleRelease = (requestId: string) => {
+    const req = requests.find((r) => r.id === requestId);
+    setReleaseTarget({ id: requestId, studentName: req?.studentName ?? "" });
+  };
+
+  const handleConfirmRelease = async () => {
+    if (!releaseTarget) return;
+    const requestId = releaseTarget.id;
 
     try {
       setReleasingId(requestId);
@@ -160,6 +193,7 @@ export const SchedulingPage: React.FC<Props> = ({
       alert(err.message || "Failed to release document.");
     } finally {
       setReleasingId(null);
+      setReleaseTarget(null);
     }
   };
 
@@ -223,6 +257,16 @@ export const SchedulingPage: React.FC<Props> = ({
                     : "Unscheduled"}{" "}
                   &bull; Time: {req.pickupTimeSlot || "N/A"}
                 </div>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDetailsId(req.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#002d62] hover:underline"
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span>View Slip</span>
+                </button>
                 {isAuthorizedClerk && req.status === "Ready for Pickup" && (
                   <div className="pt-2">
                     <button
@@ -264,6 +308,7 @@ export const SchedulingPage: React.FC<Props> = ({
                   <th className="py-3 px-4">Assigned Pick-up</th>
                   <th className="py-3 px-4">Time Window</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Details</th>
                   {isAuthorizedClerk && <th className="py-3 px-4">Action</th>}
                 </tr>
               </thead>
@@ -298,6 +343,18 @@ export const SchedulingPage: React.FC<Props> = ({
                     <td className="py-3 px-4 whitespace-nowrap">
                       <StatusBadge status={req.status} />
                     </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDetailsId(req.id);
+                        }}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-[#002d62] hover:underline"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>View Slip</span>
+                      </button>
+                    </td>
                     {isAuthorizedClerk && (
                       <td className="py-3 px-2 text-right whitespace-nowrap">
                         {req.status === "Ready for Pickup" ? (
@@ -330,7 +387,7 @@ export const SchedulingPage: React.FC<Props> = ({
                 {eligibleRequests.length === 0 && (
                   <tr>
                     <td
-                      colSpan={isAuthorizedClerk ? 7 : 6}
+                      colSpan={isAuthorizedClerk ? 8 : 7}
                       className="py-12 text-center text-xs text-slate-400"
                     >
                       No cleared documents ready for collection scheduling.
@@ -513,6 +570,52 @@ export const SchedulingPage: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      <ConfirmActionModal
+        isOpen={notifyTarget !== null}
+        title="Mark Appointment Unavailable"
+        confirmLabel="Send Email & Clear"
+        processingLabel="Sending..."
+        isProcessing={isNotifying}
+        onConfirm={handleConfirmNotify}
+        onCancel={() => setNotifyTarget(null)}
+      >
+        <p>
+          Email <strong>{notifyTarget?.studentName}</strong> that their
+          appointment on{" "}
+          <strong>{formatDisplayDate(notifyTarget?.pickupDate)}</strong> (
+          {notifyTarget?.pickupTimeSlot}) is unavailable?
+        </p>
+        <p className="mt-2 text-slate-500">
+          The appointment will be removed so the student can choose a new date.
+        </p>
+      </ConfirmActionModal>
+
+      <ConfirmActionModal
+        isOpen={releaseTarget !== null}
+        title="Confirm Document Release"
+        confirmLabel="Mark Released"
+        processingLabel="Releasing..."
+        isProcessing={
+          releaseTarget !== null && releasingId === releaseTarget.id
+        }
+        onConfirm={handleConfirmRelease}
+        onCancel={() => setReleaseTarget(null)}
+      >
+        <p>
+          Confirm document release for <strong>{releaseTarget?.id}</strong>
+          {releaseTarget?.studentName ? ` (${releaseTarget.studentName})` : ""}?
+        </p>
+        <p className="mt-2 text-slate-500">
+          This marks the clearance request as Completed.
+        </p>
+      </ConfirmActionModal>
+
+      <PickupDetailsModal
+        isOpen={detailsReq !== null}
+        request={detailsReq}
+        onClose={() => setDetailsId(null)}
+      />
 
       <ConfirmationModal
         isOpen={rescheduleMessage !== null}

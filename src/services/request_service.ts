@@ -49,27 +49,43 @@ export const requestService = {
     }
   },
 
-  // Cancel an in-progress request.
+  /* Cancel an in-progress request.
+   The status filter is part of the same database statement, so a request that
+   became Ready for Pickup after the page loaded is never cancelled. */
   async cancelRequest(requestId: string): Promise<void> {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("document_requests")
       .update({ status: "Cancelled", updated_at: new Date().toISOString() })
-      .eq("id", requestId);
+      .eq("id", requestId)
+      .neq("status", "Ready for Pickup")
+      .select("id");
 
     if (error) {
       throw new Error(`Failed to cancel request: ${error.message}`);
     }
+    if (!data || data.length === 0) {
+      throw new Error(
+        "This request can no longer be cancelled. It may already be Ready for Pickup.",
+      );
+    }
   },
 
-  // Delete a request record.
+  // Delete a request record (not allowed once it is Ready for Pickup).
   async deleteRequest(requestId: string): Promise<void> {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("document_requests")
       .delete()
-      .eq("id", requestId);
+      .eq("id", requestId)
+      .neq("status", "Ready for Pickup")
+      .select("id");
 
     if (error) {
       throw new Error(`Failed to delete request: ${error.message}`);
+    }
+    if (!data || data.length === 0) {
+      throw new Error(
+        "This request can no longer be deleted. It may already be Ready for Pickup.",
+      );
     }
   },
 

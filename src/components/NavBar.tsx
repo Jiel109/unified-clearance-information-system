@@ -19,6 +19,7 @@ export const NavBar: React.FC<Props> = ({
   const isAdmin = session.role === "Admin";
   const isStudent = session.role === "Student";
   const isRegistrar = session.role === "Registrar";
+  const isMIS = session.role === "MIS";
 
   return (
     <header className="bg-[#002d62] text-white shadow sticky top-0 z-40 border-b-4 border-[#fec810]">
@@ -60,7 +61,7 @@ export const NavBar: React.FC<Props> = ({
 
         {/* Dynamic Navigation Tabs */}
         <nav className="flex space-x-1 border-t border-blue-900/60 overflow-x-auto text-sm">
-          {isAdmin && (
+          {(isAdmin || isRegistrar || isMIS) && (
             <button
               onClick={() => setActiveTab("account-management")}
               className={`py-2.5 px-3 font-medium transition border-b-2 whitespace-nowrap ${
@@ -69,7 +70,7 @@ export const NavBar: React.FC<Props> = ({
                   : "border-transparent text-slate-300 hover:text-white"
               }`}
             >
-              Account Management
+              {isAdmin ? "Account Management" : "Student Accounts"}
             </button>
           )}
 

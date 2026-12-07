@@ -9,7 +9,9 @@ import {
   Trash2,
   Edit2,
   Search,
-  X,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
 } from "lucide-react";
 
 const AVAILABLE_ROLES: UserRole[] = [
@@ -23,11 +25,38 @@ const AVAILABLE_ROLES: UserRole[] = [
   "Admin",
 ];
 
-export const AccountManagementPage: React.FC = () => {
+type SortKey = "username" | "name" | "role" | "details";
+type SortDir = "asc" | "desc";
+
+// Sort Columns
+const sortValue = (u: ProfileRecord, key: SortKey): string => {
+  switch (key) {
+    case "username":
+      return u.username ?? "";
+    case "name":
+      return `${u.last_name ?? ""}, ${u.first_name ?? ""}`;
+    case "role":
+      return u.role ?? "";
+    case "details":
+      return u.course
+        ? `${u.course} (${u.year_level ?? ""})`
+        : (u.department ?? "");
+  }
+};
+
+interface Props {
+  // Admin manages every account. Registrar and MIS staff manage Student accounts only.
+  viewerRole: UserRole;
+}
+
+export const AccountManagementPage: React.FC<Props> = ({ viewerRole }) => {
+  const isAdmin = viewerRole === "Admin";
   const [users, setUsers] = useState<ProfileRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<UserRole | "All">("All");
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir } | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -71,7 +100,10 @@ export const AccountManagementPage: React.FC = () => {
     setSuccessMsg(null);
 
     try {
-      await adminService.createUser(createFormData);
+      await adminService.createUser({
+        ...createFormData,
+        role: isAdmin ? createFormData.role : "Student",
+      });
       setSuccessMsg(`User ${createFormData.username} created successfully.`);
       setCreateFormData({
         username: "",
@@ -112,7 +144,10 @@ export const AccountManagementPage: React.FC = () => {
     setErrorMsg(null);
 
     try {
-      await adminService.updateUser(editingUser.id, editFormData);
+      await adminService.updateUser(editingUser.id, {
+        ...editFormData,
+        role: isAdmin ? editFormData.role : "Student",
+      });
       setSuccessMsg(`Account for ${editFormData.username} updated.`);
       setEditingUser(null);
       await loadUsers();
@@ -141,15 +176,68 @@ export const AccountManagementPage: React.FC = () => {
     }
   };
 
-  const filteredUsers = users.filter((u) => {
-    const q = searchQuery.toLowerCase();
-    return (
-      u.username?.toLowerCase().includes(q) ||
-      `${u.first_name} ${u.last_name}`.toLowerCase().includes(q) ||
-      u.role.toLowerCase().includes(q) ||
-      u.email?.toLowerCase().includes(q)
+  // Registrar and MIS only ever see Student accounts (the database enforces this too)
+  const visibleUsers = isAdmin ? users : users.filter((u) => u.role === "Student");
+
+  const filteredUsers = visibleUsers
+    .filter((u) => {
+      if (isAdmin && roleFilter !== "All" && u.role !== roleFilter) return false;
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        u.username?.toLowerCase().includes(q) ||
+        `${u.first_name} ${u.last_name}`.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        u.email?.toLowerCase().includes(q)
+      );
+    });
+
+  const sortedUsers = sort
+    ? [...filteredUsers].sort((a, b) => {
+        const av = sortValue(a, sort.key);
+        const bv = sortValue(b, sort.key);
+        // Empty values always go last, whichever direction is chosen
+        if (!av && !bv) return 0;
+        if (!av) return 1;
+        if (!bv) return -1;
+        const cmp = av.localeCompare(bv, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return sort.dir === "asc" ? cmp : -cmp;
+      })
+    : filteredUsers;
+
+  // First click sorts ascending, clicking the same column again flips it
+  const toggleSort = (key: SortKey) =>
+    setSort((cur) =>
+      cur && cur.key === key
+        ? { key, dir: cur.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: "asc" },
     );
-  });
+
+  const renderSortHeader = (label: string, sortKey: SortKey) => {
+    const active = sort?.key === sortKey;
+    const Icon = !active ? ArrowUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <th
+        key={sortKey}
+        className="py-3 px-4"
+        aria-sort={
+          active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"
+        }
+      >
+        <button
+          type="button"
+          onClick={() => toggleSort(sortKey)}
+          className="inline-flex items-center gap-1 uppercase tracking-wider font-bold hover:text-[#fec810] transition"
+        >
+          <span>{label}</span>
+          <Icon size={12} className={active ? "text-[#fec810]" : "opacity-60"} />
+        </button>
+      </th>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -157,21 +245,41 @@ export const AccountManagementPage: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold text-[#002d62] flex items-center gap-2">
             <ShieldAlert className="text-[#fec810]" />
-            Account Management
+            {isAdmin ? "Account Management" : "Student Accounts"}
           </h2>
           <p className="text-sm text-slate-500">
-            Create and manage user records.
+            {isAdmin
+              ? "Create and manage user records."
+              : "Create and manage student accounts."}
           </p>
         </div>
-        <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg w-full md:w-72">
-          <Search size={16} className="text-slate-400 shrink-0" />
-          <input
-            type="text"
-            placeholder="Search username, name, email..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="bg-transparent text-xs outline-none w-full text-slate-700"
-          />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
+          {isAdmin && (
+            <select
+              aria-label="Filter by role"
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as UserRole | "All")}
+              className="bg-slate-50 border border-slate-200 px-3 py-2 rounded-lg text-xs font-semibold text-[#002d62] outline-none focus:ring-2 focus:ring-[#002d62] cursor-pointer"
+            >
+              <option value="All">All roles</option>
+              {AVAILABLE_ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg w-full md:w-72">
+            <Search size={16} className="text-slate-400 shrink-0" />
+            <input
+              type="text"
+              aria-label="Search accounts"
+              placeholder="Search username, name, email..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="bg-transparent text-xs outline-none w-full text-slate-700"
+            />
+          </div>
         </div>
       </div>
 
@@ -198,26 +306,28 @@ export const AccountManagementPage: React.FC = () => {
           </h3>
 
           <form onSubmit={handleCreateUser} className="space-y-3 text-xs">
-            <div>
-              <label className="font-bold text-slate-600 uppercase">Role</label>
-              <select
-                aria-label="Role"
-                value={createFormData.role}
-                onChange={(e) =>
-                  setCreateFormData({
-                    ...createFormData,
-                    role: e.target.value as UserRole,
-                  })
-                }
-                className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm font-semibold text-[#002d62] focus:ring-2 focus:ring-[#002d62] outline-none cursor-pointer"
-              >
-                {AVAILABLE_ROLES.map((role) => (
-                  <option key={role} value={role}>
-                    {role}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isAdmin && (
+              <div>
+                <label className="font-bold text-slate-600 uppercase">Role</label>
+                <select
+                  aria-label="Role"
+                  value={createFormData.role}
+                  onChange={(e) =>
+                    setCreateFormData({
+                      ...createFormData,
+                      role: e.target.value as UserRole,
+                    })
+                  }
+                  className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm font-semibold text-[#002d62] focus:ring-2 focus:ring-[#002d62] outline-none cursor-pointer"
+                >
+                  {AVAILABLE_ROLES.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="font-bold text-slate-600 uppercase">
@@ -338,7 +448,7 @@ export const AccountManagementPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="BS in Computer Science"
+                    placeholder="e.g. BSCS"
                     value={createFormData.course}
                     onChange={(e) =>
                       setCreateFormData({
@@ -381,7 +491,7 @@ export const AccountManagementPage: React.FC = () => {
               {submitting ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : null}
-              <span>Create Account</span>
+              <span>{isAdmin ? "Create Account" : "Create Student Account"}</span>
             </button>
           </form>
         </div>
@@ -408,15 +518,15 @@ export const AccountManagementPage: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#002d62] text-white uppercase tracking-wider">
                   <tr>
-                    <th className="py-3 px-4">Username (ID)</th>
-                    <th className="py-3 px-4">Name</th>
-                    <th className="py-3 px-4">Role</th>
-                    <th className="py-3 px-4">Details</th>
+                    {renderSortHeader("Username (ID)", "username")}
+                    {renderSortHeader("Name", "name")}
+                    {renderSortHeader("Role", "role")}
+                    {renderSortHeader("Details", "details")}
                     <th className="py-3 px-12">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {filteredUsers.map((u) => (
+                  {sortedUsers.map((u) => (
                     <tr key={u.id} className="hover:bg-slate-50 transition">
                       <td className="py-3 px-4 font-bold text-[#002d62]">
                         {u.username}
@@ -474,12 +584,6 @@ export const AccountManagementPage: React.FC = () => {
                 </h3>
                 <p className="text-xs text-yellow-300">{editingUser.email}</p>
               </div>
-              <button
-                onClick={() => setEditingUser(null)}
-                className="text-yellow-400 hover:text-white p-1"
-              >
-                <X size={18} />
-              </button>
             </div>
 
             <form
@@ -541,28 +645,30 @@ export const AccountManagementPage: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-600 uppercase mb-1">
-                  Assigned Role
-                </label>
-                <select
-                  aria-label="Assigned Role"
-                  value={editFormData.role || editingUser.role}
-                  onChange={(e) =>
-                    setEditFormData({
-                      ...editFormData,
-                      role: e.target.value as UserRole,
-                    })
-                  }
-                  className="w-full p-2 border rounded-lg text-sm font-semibold text-[#002d62] outline-none focus:ring-2 focus:ring-[#002d62]"
-                >
-                  {AVAILABLE_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {isAdmin && (
+                <div>
+                  <label className="block font-bold text-slate-600 uppercase mb-1">
+                    Assigned Role
+                  </label>
+                  <select
+                    aria-label="Assigned Role"
+                    value={editFormData.role || editingUser.role}
+                    onChange={(e) =>
+                      setEditFormData({
+                        ...editFormData,
+                        role: e.target.value as UserRole,
+                      })
+                    }
+                    className="w-full p-2 border rounded-lg text-sm font-semibold text-[#002d62] outline-none focus:ring-2 focus:ring-[#002d62]"
+                  >
+                    {AVAILABLE_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {(editFormData.role === "Student" ||
                 editingUser.role === "Student") && (

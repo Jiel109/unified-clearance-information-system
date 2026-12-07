@@ -66,12 +66,13 @@ export const AppLayout: React.FC<Props> = ({ session, onSignOut }) => {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-        {/* Admin Management */}
-        {isAdmin && activeTab === "account-management" && (
-          <AccountManagementPage />
-        )}
+        {/* Account Management */}
+        {activeTab === "account-management" &&
+          ["Admin", "Registrar", "MIS"].includes(session.role) && (
+            <AccountManagementPage viewerRole={session.role} />
+          )}
 
-        {/* Student View (Students + Admin) */}
+        {/* Student Dashboard (Students + Admin) */}
         {(session.role === "Student" || isAdmin) &&
           activeTab === "student-requests" && (
             <StudentDashboard
@@ -95,7 +96,7 @@ export const AppLayout: React.FC<Props> = ({ session, onSignOut }) => {
             />
           )}
 
-        {/* Registrar View (Registrar + Admin) */}
+        {/* Registrar Audit (Registrar + Admin) */}
         {(session.role === "Registrar" || isAdmin) &&
           activeTab === "registrar-audit" && (
             <RegistrarDashboard requests={requests} />
