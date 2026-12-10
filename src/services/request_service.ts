@@ -39,13 +39,13 @@ export const requestService = {
     requestId: string,
     docType: DocumentRequest["documentType"],
   ): Promise<void> {
-    const { error } = await supabase
-      .from("document_requests")
-      .update({ document_type: docType, updated_at: new Date().toISOString() })
-      .eq("id", requestId);
+    const { error } = await supabase.rpc("update_document_request_type", {
+      p_request_id: requestId,
+      p_document_type: docType,
+    });
 
     if (error) {
-      throw new Error(`Failed to update request: ${error.message}`);
+      throw new Error(error.message || "Failed to update request.");
     }
   },
 

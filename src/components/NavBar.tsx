@@ -20,6 +20,8 @@ export const NavBar: React.FC<Props> = ({
   const isStudent = session.role === "Student";
   const isRegistrar = session.role === "Registrar";
   const isMIS = session.role === "MIS";
+  // Only students, registrar and admins use the pick-up scheduling page
+  const canSchedule = isStudent || isRegistrar || isAdmin;
 
   return (
     <header className="bg-[#002d62] text-white shadow sticky top-0 z-40 border-b-4 border-[#fec810]">
@@ -113,16 +115,18 @@ export const NavBar: React.FC<Props> = ({
             </button>
           )}
 
-          <button
-            onClick={() => setActiveTab("scheduling")}
-            className={`py-2.5 px-3 font-medium transition border-b-2 whitespace-nowrap ${
-              activeTab === "scheduling"
-                ? "border-[#fec810] text-[#fec810]"
-                : "border-transparent text-slate-300 hover:text-white"
-            }`}
-          >
-            Pick-up Scheduling
-          </button>
+          {canSchedule && (
+            <button
+              onClick={() => setActiveTab("scheduling")}
+              className={`py-2.5 px-3 font-medium transition border-b-2 whitespace-nowrap ${
+                activeTab === "scheduling"
+                  ? "border-[#fec810] text-[#fec810]"
+                  : "border-transparent text-slate-300 hover:text-white"
+              }`}
+            >
+              Pick-up Scheduling
+            </button>
+          )}
         </nav>
       </div>
     </header>

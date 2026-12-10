@@ -64,6 +64,7 @@ export interface DocumentRequest {
   clearanceItems: DepartmentClearanceItem[];
   pickupDate?: string;
   pickupTimeSlot?: string;
+  rescheduleCount?: number;
 }
 
 export interface CreateUserPayload {

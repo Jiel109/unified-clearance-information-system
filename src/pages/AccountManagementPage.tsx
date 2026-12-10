@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import type { UserRole, CreateUserPayload, UpdateUserPayload } from "../types";
 import { adminService, type ProfileRecord } from "../services/admin_service";
+import { BulkStudentUpload } from "../components/BulkStudentUpload";
 import {
   UserPlus,
   ShieldAlert,
@@ -43,6 +44,10 @@ const sortValue = (u: ProfileRecord, key: SortKey): string => {
         : (u.department ?? "");
   }
 };
+
+// Students use a student number, every other role uses an employee number
+const idLabel = (role?: UserRole): string =>
+  role === "Student" ? "Student Number" : "Employee Number";
 
 interface Props {
   // Admin manages every account. Registrar and MIS staff manage Student accounts only.
@@ -298,202 +303,207 @@ export const AccountManagementPage: React.FC<Props> = ({ viewerRole }) => {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Create Form */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-          <h3 className="text-sm font-bold text-slate-800 uppercase flex items-center gap-2 border-b pb-2">
-            <UserPlus size={16} className="text-[#002d62]" />
-            Create New Account
-          </h3>
+        <div className="space-y-6">
+          {/* Create Form */}
+          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+            <h3 className="text-sm font-bold text-slate-800 uppercase flex items-center gap-2 border-b pb-2">
+              <UserPlus size={16} className="text-[#002d62]" />
+              Create New Account
+            </h3>
 
-          <form onSubmit={handleCreateUser} className="space-y-3 text-xs">
-            {isAdmin && (
-              <div>
-                <label className="font-bold text-slate-600 uppercase">Role</label>
-                <select
-                  aria-label="Role"
-                  value={createFormData.role}
-                  onChange={(e) =>
-                    setCreateFormData({
-                      ...createFormData,
-                      role: e.target.value as UserRole,
-                    })
-                  }
-                  className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm font-semibold text-[#002d62] focus:ring-2 focus:ring-[#002d62] outline-none cursor-pointer"
-                >
-                  {AVAILABLE_ROLES.map((role) => (
-                    <option key={role} value={role}>
-                      {role}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div>
-              <label className="font-bold text-slate-600 uppercase">
-                Username (ID)
-              </label>
-              <input
-                type="text"
-                placeholder={
-                  createFormData.role === "Student"
-                    ? "e.g. 2000368966"
-                    : createFormData.role === "Admin"
-                      ? "e.g. ADMIN-001"
-                      : createFormData.role === "Registrar"
-                        ? "e.g. REG-01"
-                        : createFormData.role === "Library"
-                          ? "e.g. LIB-01"
-                          : createFormData.role === "Accounting"
-                            ? "e.g. ACC-01"
-                            : createFormData.role === "Guidance Office"
-                              ? "e.g. GUID-01"
-                              : createFormData.role === "MIS"
-                                ? "e.g. MIS-01"
-                                : createFormData.role === "Student Affairs"
-                                  ? "e.g. OSA-01"
-                                  : "e.g. 2000368966"
-                }
-                value={createFormData.username}
-                onChange={(e) =>
-                  setCreateFormData({
-                    ...createFormData,
-                    username: e.target.value,
-                  })
-                }
-                className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="font-bold text-slate-600 uppercase">
-                Institutional Email
-              </label>
-              <input
-                type="email"
-                placeholder="user@caloocan.sti.edu.ph"
-                value={createFormData.email}
-                onChange={(e) =>
-                  setCreateFormData({
-                    ...createFormData,
-                    email: e.target.value,
-                  })
-                }
-                className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="font-bold text-slate-600 uppercase">
-                Initial Password
-              </label>
-              <input
-                type="password"
-                placeholder="Enter initial password"
-                value={createFormData.password}
-                onChange={(e) =>
-                  setCreateFormData({
-                    ...createFormData,
-                    password: e.target.value,
-                  })
-                }
-                className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="font-bold text-slate-600 uppercase">
-                  First Name
-                </label>
-                <input
-                  type="text"
-                  value={createFormData.firstName}
-                  onChange={(e) =>
-                    setCreateFormData({
-                      ...createFormData,
-                      firstName: e.target.value,
-                    })
-                  }
-                  className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
-                  required
-                />
-              </div>
-              <div>
-                <label className="font-bold text-slate-600 uppercase">
-                  Last Name
-                </label>
-                <input
-                  type="text"
-                  value={createFormData.lastName}
-                  onChange={(e) =>
-                    setCreateFormData({
-                      ...createFormData,
-                      lastName: e.target.value,
-                    })
-                  }
-                  className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
-                  required
-                />
-              </div>
-            </div>
-
-            {createFormData.role === "Student" && (
-              <div className="grid grid-cols-2 gap-2 pt-1 border-t">
+            <form onSubmit={handleCreateUser} className="space-y-3 text-xs">
+              {isAdmin && (
                 <div>
-                  <label className="font-bold text-slate-600 uppercase">
-                    Course
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. BSCS"
-                    value={createFormData.course}
+                  <label className="font-bold text-slate-600 uppercase">Role</label>
+                  <select
+                    aria-label="Role"
+                    value={createFormData.role}
                     onChange={(e) =>
                       setCreateFormData({
                         ...createFormData,
-                        course: e.target.value,
+                        role: e.target.value as UserRole,
+                      })
+                    }
+                    className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm font-semibold text-[#002d62] focus:ring-2 focus:ring-[#002d62] outline-none cursor-pointer"
+                  >
+                    {AVAILABLE_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {role}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="font-bold text-slate-600 uppercase">
+                  {idLabel(createFormData.role)}
+                </label>
+                <input
+                  type="text"
+                  placeholder={
+                    createFormData.role === "Student"
+                      ? "e.g. 2000368966"
+                      : createFormData.role === "Admin"
+                        ? "e.g. ADMIN-001"
+                        : createFormData.role === "Registrar"
+                          ? "e.g. REG-01"
+                          : createFormData.role === "Library"
+                            ? "e.g. LIB-01"
+                            : createFormData.role === "Accounting"
+                              ? "e.g. ACC-01"
+                              : createFormData.role === "Guidance Office"
+                                ? "e.g. GUID-01"
+                                : createFormData.role === "MIS"
+                                  ? "e.g. MIS-01"
+                                  : createFormData.role === "Student Affairs"
+                                    ? "e.g. OSA-01"
+                                    : "e.g. 2000368966"
+                  }
+                  value={createFormData.username}
+                  onChange={(e) =>
+                    setCreateFormData({
+                      ...createFormData,
+                      username: e.target.value,
+                    })
+                  }
+                  className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-600 uppercase">
+                  Institutional Email
+                </label>
+                <input
+                  type="email"
+                  placeholder="user@caloocan.sti.edu.ph"
+                  value={createFormData.email}
+                  onChange={(e) =>
+                    setCreateFormData({
+                      ...createFormData,
+                      email: e.target.value,
+                    })
+                  }
+                  className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-600 uppercase">
+                  Initial Password
+                </label>
+                <input
+                  type="password"
+                  placeholder="Enter initial password"
+                  value={createFormData.password}
+                  onChange={(e) =>
+                    setCreateFormData({
+                      ...createFormData,
+                      password: e.target.value,
+                    })
+                  }
+                  className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-bold text-slate-600 uppercase">
+                    First Name
+                  </label>
+                  <input
+                    type="text"
+                    value={createFormData.firstName}
+                    onChange={(e) =>
+                      setCreateFormData({
+                        ...createFormData,
+                        firstName: e.target.value,
                       })
                     }
                     className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
+                    required
                   />
                 </div>
                 <div>
                   <label className="font-bold text-slate-600 uppercase">
-                    Year Level
+                    Last Name
                   </label>
-                  <select
-                    aria-label="Year Level"
-                    value={createFormData.yearLevel}
+                  <input
+                    type="text"
+                    value={createFormData.lastName}
                     onChange={(e) =>
                       setCreateFormData({
                         ...createFormData,
-                        yearLevel: e.target.value,
+                        lastName: e.target.value,
                       })
                     }
                     className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
-                  >
-                    <option>1st Year</option>
-                    <option>2nd Year</option>
-                    <option>3rd Year</option>
-                    <option>4th Year</option>
-                  </select>
+                    required
+                  />
                 </div>
               </div>
-            )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full mt-3 py-2.5 bg-[#002d62] hover:bg-[#001f44] text-[#fec810] font-bold rounded-lg text-sm transition flex items-center justify-center gap-2 shadow"
-            >
-              {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : null}
-              <span>{isAdmin ? "Create Account" : "Create Student Account"}</span>
-            </button>
-          </form>
+              {createFormData.role === "Student" && (
+                <div className="grid grid-cols-2 gap-2 pt-1 border-t">
+                  <div>
+                    <label className="font-bold text-slate-600 uppercase">
+                      Course
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. BSCS"
+                      value={createFormData.course}
+                      onChange={(e) =>
+                        setCreateFormData({
+                          ...createFormData,
+                          course: e.target.value,
+                        })
+                      }
+                      className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62] required"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 uppercase">
+                      Year Level
+                    </label>
+                    <select
+                      aria-label="Year Level"
+                      value={createFormData.yearLevel}
+                      onChange={(e) =>
+                        setCreateFormData({
+                          ...createFormData,
+                          yearLevel: e.target.value,
+                        })
+                      }
+                      className="w-full mt-1 p-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#002d62]"
+                    >
+                      <option>1st Year</option>
+                      <option>2nd Year</option>
+                      <option>3rd Year</option>
+                      <option>4th Year</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full mt-3 py-2.5 bg-[#002d62] hover:bg-[#001f44] text-[#fec810] font-bold rounded-lg text-sm transition flex items-center justify-center gap-2 shadow"
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : null}
+                <span>{isAdmin ? "Create Account" : "Create Student Account"}</span>
+              </button>
+            </form>
+          </div>
+
+          {/* Bulk upload (CSV) */}
+          <BulkStudentUpload onUploaded={loadUsers} />
         </div>
 
         {/* Directory Table */}
@@ -592,7 +602,7 @@ export const AccountManagementPage: React.FC<Props> = ({ viewerRole }) => {
             >
               <div>
                 <label className="block font-bold text-slate-600 uppercase mb-1">
-                  Username (ID)
+                  {idLabel(editFormData.role || editingUser.role)}
                 </label>
                 <input
                   type="text"

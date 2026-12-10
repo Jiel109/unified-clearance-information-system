@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import type { DocumentRequest, UserSession } from "../types";
@@ -6,6 +6,14 @@ import { StatusBadge } from "../components/StatusBadge";
 import { ConfirmationModal } from "../components/ConfirmationModal";
 import { ConfirmActionModal } from "../components/ConfirmActionModal";
 import { PickupDetailsModal } from "../components/PickupDetailsModal";
+import { RescheduleHistory } from "../components/RescheduleHistory";
+import {
+  MAX_STUDENT_RESCHEDULES,
+  REASON_DETAILS_MAX,
+  RESCHEDULE_REASONS,
+  type RescheduleReason,
+  type RescheduleReasonCategory,
+} from "../constants/reschedule";
 import { FileText, Loader2, Mail } from "lucide-react";
 
 // Date helpers. Dates are stored and sent to the database as YYYY-MM-DD
@@ -31,7 +39,13 @@ const isWeekday = (d: Date): boolean => d.getDay() !== 0 && d.getDay() !== 6;
 interface Props {
   session: UserSession;
   requests: DocumentRequest[];
-  onReschedule: (id: string, date: string, slot: string) => Promise<void>;
+  /* `reason` is sent only when a student changes an existing appointment. */
+  onReschedule: (
+    id: string,
+    date: string,
+    slot: string,
+    reason?: RescheduleReason,
+  ) => Promise<void>;
   onCloseCollection: (id: string) => Promise<void>;
   /* Emails the student that the appointment is unavailable and clears it.
    Resolves with the masked address the email was sent to. */
@@ -48,6 +62,8 @@ export const SchedulingPage: React.FC<Props> = ({
   const isAuthorizedClerk =
     session.role === "Registrar" || session.role === "Admin";
 
+  const isStudent = session.role === "Student";
+
   const eligibleRequests = requests.filter(
     (r) => r.status === "Ready for Pickup" || r.status === "Completed",
   );
@@ -57,6 +73,11 @@ export const SchedulingPage: React.FC<Props> = ({
   );
   const [newDate, setNewDate] = useState<string>(""); // YYYY-MM-DD
   const [newSlot, setNewSlot] = useState<string>("09:00 AM - 10:00 AM");
+  // Why a student is changing an existing appointment
+  const [reasonCategory, setReasonCategory] = useState<
+    RescheduleReasonCategory | ""
+  >("");
+  const [reasonDetails, setReasonDetails] = useState<string>("");
   const [rescheduleMessage, setRescheduleMessage] = useState<string | null>(
     null,
   );
@@ -95,6 +116,25 @@ export const SchedulingPage: React.FC<Props> = ({
   const hasSchedule = Boolean(selectedReq?.pickupTimeSlot);
   const detailsReq = eligibleRequests.find((r) => r.id === detailsId) ?? null;
 
+  // A student changing an existing appointment needs a reason and uses one of their reschedules.
+  const needsReason = isStudent && hasSchedule;
+  const reschedulesUsed = selectedReq?.rescheduleCount ?? 0;
+  const reschedulesLeft = Math.max(
+    0,
+    MAX_STUDENT_RESCHEDULES - reschedulesUsed,
+  );
+  const limitReached = needsReason && reschedulesLeft === 0;
+  const reasonMissing =
+    needsReason &&
+    (reasonCategory === "" ||
+      (reasonCategory === "Other" && reasonDetails.trim() === ""));
+
+  // Start with a clean reason when another request is selected
+  useEffect(() => {
+    setReasonCategory("");
+    setReasonDetails("");
+  }, [selectedReq?.id]);
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
@@ -107,11 +147,17 @@ export const SchedulingPage: React.FC<Props> = ({
 
   const handleReschedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedReq || !newDate) return;
+    if (!selectedReq || !newDate || limitReached || reasonMissing) return;
 
     try {
       setIsRescheduling(true);
-      await onReschedule(selectedReq.id, newDate, newSlot);
+      const reason: RescheduleReason | undefined = needsReason
+        ? {
+            category: reasonCategory as RescheduleReasonCategory,
+            details: reasonDetails.trim() || undefined,
+          }
+        : undefined;
+      await onReschedule(selectedReq.id, newDate, newSlot, reason);
 
       const readableDate = new Date(`${newDate}T00:00:00`).toLocaleDateString(
         "en-US",
@@ -123,9 +169,14 @@ export const SchedulingPage: React.FC<Props> = ({
       );
 
       setRescheduleMessage(
-        `Request Reference: ${selectedReq.id}\nAssigned pick-up date: ${readableDate}\nTime slot: ${newSlot}`,
+        `Request Reference: ${selectedReq.id}\nAssigned pick-up date: ${readableDate}\nTime slot: ${newSlot}` +
+          (needsReason
+            ? `\nReschedules remaining: ${Math.max(0, reschedulesLeft - 1)}`
+            : ""),
       );
       setNewDate("");
+      setReasonCategory("");
+      setReasonDetails("");
     } catch (err: any) {
       alert(err.message || "Failed to update pick-up schedule.");
     } finally {
@@ -439,61 +490,128 @@ export const SchedulingPage: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="pickup-date"
-                    className="block text-xs font-bold text-slate-600 uppercase mb-1"
+                {needsReason && (
+                  <div
+                    role="status"
+                    className={`p-3 rounded-lg border text-xs font-medium ${
+                      limitReached
+                        ? "bg-red-50 border-red-200 text-red-700"
+                        : "bg-amber-50 border-amber-200 text-amber-800"
+                    }`}
                   >
-                    Pick-up Date
-                  </label>
-                  <DatePicker
-                    id="pickup-date"
-                    selected={fromISODate(newDate)}
-                    onChange={(d: Date | null) =>
-                      setNewDate(d ? toISODate(d) : "")
-                    }
-                    dateFormat="MM/dd/yyyy"
-                    placeholderText="MM/DD/YYYY"
-                    minDate={today}
-                    filterDate={isWeekday}
-                    autoComplete="off"
-                    required
-                    wrapperClassName="w-full"
-                    className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm text-slate-800"
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Saturdays and Sundays are not available.
-                  </p>
-                </div>
+                    {limitReached
+                      ? `You have used all ${MAX_STUDENT_RESCHEDULES} reschedules for this request. Please contact the Registrar's Office if you still need a change.`
+                      : `Reschedules used: ${reschedulesUsed} of ${MAX_STUDENT_RESCHEDULES}`}
+                  </div>
+                )}
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
-                    Collection Time Window
-                  </label>
-                  <select
-                    aria-label="Available Slot"
-                    value={newSlot}
-                    onChange={(e) => setNewSlot(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm font-medium text-slate-800"
-                  >
-                    <option value="09:00 AM - 10:00 AM">
-                      09:00 AM - 10:00 AM
-                    </option>
-                    <option value="10:00 AM - 11:00 AM">
-                      10:00 AM - 11:00 AM
-                    </option>
-                    <option value="01:00 PM - 02:00 PM">
-                      01:00 PM - 02:00 PM
-                    </option>
-                    <option value="03:00 PM - 04:00 PM">
-                      03:00 PM - 04:00 PM
-                    </option>
-                  </select>
-                </div>
+                <fieldset disabled={limitReached} className="space-y-4 min-w-0">
+                  <div>
+                    <label
+                      htmlFor="pickup-date"
+                      className="block text-xs font-bold text-slate-600 uppercase mb-1"
+                    >
+                      Pick-up Date
+                    </label>
+                    <DatePicker
+                      id="pickup-date"
+                      selected={fromISODate(newDate)}
+                      onChange={(d: Date | null) =>
+                        setNewDate(d ? toISODate(d) : "")
+                      }
+                      dateFormat="MM/dd/yyyy"
+                      placeholderText="MM/DD/YYYY"
+                      minDate={today}
+                      filterDate={isWeekday}
+                      autoComplete="off"
+                      required
+                      wrapperClassName="w-full"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm text-slate-800"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Saturdays and Sundays are not available.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                      Collection Time Window
+                    </label>
+                    <select
+                      aria-label="Available Slot"
+                      value={newSlot}
+                      onChange={(e) => setNewSlot(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm font-medium text-slate-800"
+                    >
+                      <option value="09:00 AM - 10:00 AM">
+                        09:00 AM - 10:00 AM
+                      </option>
+                      <option value="10:00 AM - 11:00 AM">
+                        10:00 AM - 11:00 AM
+                      </option>
+                      <option value="01:00 PM - 02:00 PM">
+                        01:00 PM - 02:00 PM
+                      </option>
+                      <option value="03:00 PM - 04:00 PM">
+                        03:00 PM - 04:00 PM
+                      </option>
+                    </select>
+                  </div>
+
+                  {needsReason && (
+                    <div className="space-y-2">
+                      <label
+                        htmlFor="reschedule-reason"
+                        className="block text-xs font-bold text-slate-600 uppercase"
+                      >
+                        Reason for Rescheduling
+                      </label>
+                      <select
+                        id="reschedule-reason"
+                        value={reasonCategory}
+                        onChange={(e) =>
+                          setReasonCategory(
+                            e.target.value as RescheduleReasonCategory | "",
+                          )
+                        }
+                        required
+                        className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-[#002d62] outline-none text-sm font-medium text-slate-800"
+                      >
+                        <option value="">Select a reason...</option>
+                        {RESCHEDULE_REASONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        aria-label="Reason details"
+                        value={reasonDetails}
+                        onChange={(e) => setReasonDetails(e.target.value)}
+                        maxLength={REASON_DETAILS_MAX}
+                        required={reasonCategory === "Other"}
+                        placeholder={
+                          reasonCategory === "Other"
+                            ? "Please describe your reason"
+                            : "Details (optional)"
+                        }
+                        className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-[#002d62] outline-none"
+                      />
+                    </div>
+                  )}
+                </fieldset>
+
+                {needsReason && !limitReached && (
+                  <p className="text-[11px] text-slate-500">
+                    This will use 1 of your {reschedulesLeft} remaining{" "}
+                    {reschedulesLeft === 1 ? "reschedule" : "reschedules"}.
+                  </p>
+                )}
 
                 <button
                   type="submit"
-                  disabled={isRescheduling}
+                  disabled={isRescheduling || limitReached}
                   className="w-full py-2.5 bg-[#002d62] hover:bg-[#001f44] disabled:opacity-50 text-[#fec810] font-bold rounded-lg shadow text-sm transition flex items-center justify-center gap-2"
                 >
                   {isRescheduling ? (
@@ -560,6 +678,13 @@ export const SchedulingPage: React.FC<Props> = ({
                     </p>
                   )}
                 </div>
+              )}
+
+              {isAuthorizedClerk && (
+                <RescheduleHistory
+                  requestId={selectedReq.id}
+                  refreshKey={`${selectedReq.pickupDate ?? ""}|${selectedReq.pickupTimeSlot ?? ""}`}
+                />
               )}
             </>
           ) : (

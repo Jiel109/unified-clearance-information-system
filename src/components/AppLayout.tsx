@@ -130,8 +130,8 @@ export const AppLayout: React.FC<Props> = ({ session, onSignOut }) => {
           <SchedulingPage
             session={session}
             requests={requests}
-            onReschedule={async (id, date, slot) => {
-              await scheduleService.reschedulePickup(id, date, slot);
+            onReschedule={async (id, date, slot, reason) => {
+              await scheduleService.reschedulePickup(id, date, slot, reason);
               await loadRequests();
             }}
             onCloseCollection={async (id) => {
